@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>腦波模擬器｜EEG 頻帶、睡眠狀態與 FFT 頻譜分析</title>
+<meta name="description" content="以正弦波疊加加噪聲合成示意 EEG 訊號，含 delta/theta/alpha/beta/gamma 頻帶、睡眠狀態預設、眨眼/肌電/市電干擾，並以 FFT 計算頻帶功率與頻譜圖。僅供教育用途，非醫療建議。">
+<style>
+:root{--bg:#10141f;--card:#1a2030;--ink:#e8ecf4;--muted:#9aa7bd;--line:#2c3650;--accent:#5cc8ff;--amber:#3a2f14;--amberline:#e5a83b;--radius:14px}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+header{background:linear-gradient(135deg,#141c33,#1d2b52 60%,#274069);padding:26px 16px 20px}
+.wrap{max-width:980px;margin:0 auto;padding:0 14px}
+header h1{margin:0 0 4px;font-size:1.65rem}
+header p{margin:0;opacity:.9;font-size:.95rem}
+.banner{background:var(--amber);border:2px solid var(--amberline);border-radius:var(--radius);padding:12px 16px;margin:16px 0;font-size:.95rem;color:#ffe9b8}
+section{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin:16px 0}
+h2{margin:0 0 8px;font-size:1.2rem;color:var(--accent)}
+h3{margin:16px 0 6px;font-size:1rem}
+p{margin:6px 0}
+.muted{color:var(--muted);font-size:.9rem}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:720px){.grid{grid-template-columns:1fr 1fr}}
+label.ctl{display:block;margin:10px 0 2px;font-weight:600;font-size:.95rem}
+label.ctl .val{float:right;color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:32px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.seg button{border:1.5px solid var(--accent);background:transparent;color:var(--accent);border-radius:999px;padding:7px 15px;font-size:.95rem;cursor:pointer;font-family:inherit}
+.seg button[aria-pressed=true]{background:var(--accent);color:#0b1220;font-weight:700}
+canvas{width:100%;height:auto;display:block;background:#0b0f18;border:1px solid var(--line);border-radius:10px}
+.bar-row{display:grid;grid-template-columns:118px 1fr 104px;gap:8px;align-items:center;margin:6px 0;font-size:.92rem}
+.bar-track{background:#0b0f18;border:1px solid var(--line);border-radius:6px;height:20px;overflow:hidden}
+.bar-fill{height:100%;transition:width .25s}
+table{width:100%;border-collapse:collapse;font-size:.92rem;margin:8px 0}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left}
+th{background:#141c33}
+footer{color:var(--muted);font-size:.88rem;padding:8px 0 34px}
+footer .banner{margin-top:0}
+.checks{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0}
+.checks label{font-size:.95rem;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);vertical-align:-3px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>🧠 腦波模擬器</h1>
+    <p>合成 EEG 訊號（正弦波疊加＋噪聲）、五大頻帶、睡眠／清醒狀態預設、干擾偽影，與真實 FFT 頻譜分析</p>
+  </div>
+</header>
+<div class="wrap">
+  <div class="banner" role="note">
+    <b>⚠️ 非醫療建議聲明：</b>本站僅供教育用途，非醫療建議，不能用於診斷或治療。頁面波形為程式合成的<b>示意訊號</b>，不是真實腦波（EEG），也不能用來判讀睡眠或腦部健康；如有睡眠或神經相關疑慮，請諮詢醫師。
+  </div>
+
+  <main>
+  <section aria-labelledby="h-preset">
+    <h2 id="h-preset">1️⃣ 狀態預設（教學示意）</h2>
+    <p>不同意識狀態下，各頻帶的相對強度不同。點選預設會設定下方五個頻帶振幅並重新合成訊號，再以 FFT 量測實際頻帶功率：</p>
+    <div class="seg" role="group" aria-label="狀態預設">
+      <button type="button" class="presetBtn" data-preset="relaxed" aria-pressed="true">😌 清醒放鬆（閉眼）</button>
+      <button type="button" class="presetBtn" data-preset="focused" aria-pressed="false">🎯 專注思考</button>
+      <button type="button" class="presetBtn" data-preset="drowsy" aria-pressed="false">🥱 昏昏欲睡 N1</button>
+      <button type="button" class="presetBtn" data-preset="lightSleep" aria-pressed="false">😴 淺睡 N2</button>
+      <button type="button" class="presetBtn" data-preset="deepSleep" aria-pressed="false">🌙 深睡 N3</button>
+      <button type="button" class="presetBtn" data-preset="rem" aria-pressed="false">💭 REM 做夢</button>
+    </div>
+    <p id="presetNote"></p>
+    <table>
+      <thead><tr><th>頻帶</th><th>頻率</th><th>常見關聯（一般資訊）</th></tr></thead>
+      <tbody>
+        <tr><td>δ Delta</td><td>0.5–4 Hz</td><td>深睡（N3）慢波</td></tr>
+        <tr><td>θ Theta</td><td>4–8 Hz</td><td>昏睡、淺睡、冥想</td></tr>
+        <tr><td>α Alpha</td><td>8–13 Hz</td><td>清醒放鬆、閉眼（枕葉明顯）</td></tr>
+        <tr><td>β Beta</td><td>13–30 Hz</td><td>專注、警覺、思考</td></tr>
+        <tr><td>γ Gamma</td><td>30–80 Hz</td><td>高階認知整合（也最容易被肌電污染）</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="h-wave">
+    <h2 id="h-wave">2️⃣ 合成波形（示意訊號）</h2>
+    <canvas id="waveCanvas" width="920" height="300" aria-label="合成 EEG 波形圖"></canvas>
+    <p class="muted">取樣率 256 Hz、長度 8 秒（2048 點）。每個頻帶由 3 個該頻帶內的正弦成分疊加，再加少量寬頻噪聲；振幅單位為示意 µV。真實 EEG 是多通道、經頭皮衰減的複雜訊號，遠比此模型豐富。</p>
+    <div class="seg">
+      <button type="button" id="playBtn" aria-pressed="false">▶ 播放捲動</button>
+      <button type="button" id="seedBtn">🎲 換一個隨機種子</button>
+    </div>
+    <div class="grid">
+      <div id="bandSliders"></div>
+      <div>
+        <h3 style="margin-top:0">偽影（artifact）開關</h3>
+        <div class="checks">
+          <label><input type="checkbox" id="artBlink"> 👁 眨眼（EOG）</label>
+          <label><input type="checkbox" id="artEmg"> 💪 肌電（EMG）</label>
+          <label><input type="checkbox" id="artMains"> 🔌 市電干擾</label>
+        </div>
+        <label class="ctl">市電頻率</label>
+        <div class="seg" role="group" aria-label="市電頻率">
+          <button type="button" id="mains50" aria-pressed="true">50 Hz</button>
+          <button type="button" id="mains60" aria-pressed="false">60 Hz（台灣）</button>
+        </div>
+        <p class="muted">眨眼在額葉電極造成大而慢的偏折（污染 delta）；肌肉收縮產生寬頻高頻噪聲（污染 beta/gamma）；市電在 50/60 Hz 留下一根尖峰。臨床判讀前必須先辨認並排除這些偽影。</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-fft">
+    <h2 id="h-fft">3️⃣ FFT 頻帶功率（由合成訊號實際計算）</h2>
+    <p>下方功率不是滑桿數值本身，而是對合成訊號做 Hann 窗＋快速傅立葉轉換（FFT，2048 點）後，將各頻帶內的頻譜功率加總得到的量測值——所以偽影會如實改變結果。</p>
+    <div id="powerBars"></div>
+    <p>主導頻帶：<b id="dominantOut">–</b>　<span class="muted" id="rmsOut"></span></p>
+    <h3>頻譜圖（spectrogram，STFT）</h3>
+    <canvas id="specCanvas" width="920" height="340" aria-label="頻譜圖：時間對頻率的功率熱圖"></canvas>
+    <p class="muted">短時傅立葉轉換：1 秒窗、0.5 秒步進，縱軸 0–60 Hz，顏色越亮功率越高。眨眼會出現垂直的低頻亮帶，市電干擾是一條 50/60 Hz 水平亮線。</p>
+  </section>
+
+  <section aria-labelledby="h-notes">
+    <h2 id="h-notes">📌 模型限制（一般資訊）</h2>
+    <ul>
+      <li>真實 EEG 頻譜呈 1/f 下降趨勢，頻帶邊界是人為劃分；睡眠分期需同時看眼動（EOG）、肌電（EMG）與多通道 EEG，並由專業人員依 AASM 準則判讀。</li>
+      <li>N2 的睡眠紡錘波（12–14 Hz）與 K 複合波、REM 的鋸齒波等波形特徵，本模型僅以頻帶振幅粗略示意。</li>
+      <li>消費型「腦波」裝置的頻帶數值常受偽影與演算法黑箱影響，不能取代臨床檢查。</li>
+    </ul>
+  </section>
+  </main>
+
+  <footer>
+    <div class="banner"><b>⚠️ 再次提醒：</b>本站僅供教育用途，非醫療建議，不能用於診斷或治療。所有波形皆為合成示意訊號，非真實 EEG。</div>
+    <p>方法：正弦成分疊加＋種子隨機噪聲合成；Hann 窗、基-2 FFT（Cooley–Tukey）與 STFT 均在本頁 JavaScript 實作。單一 HTML 檔案、無外部依賴、可離線使用。</p>
+  </footer>
+</div>
+
+<script>
+"use strict";
+/* ---------- core model ---------- */
+var FS = 256, N = 2048; // 8 seconds
+var BANDS = [
+  {key:"delta", name:"δ Delta", lo:0.5, hi:4,  freqs:[1.2,2.0,3.1], color:"#7c6ff0"},
+  {key:"theta", name:"θ Theta", lo:4,   hi:8,  freqs:[4.8,6.0,7.2], color:"#4aa8e0"},
+  {key:"alpha", name:"α Alpha", lo:8,   hi:13, freqs:[9.0,10.2,11.5], color:"#3ecf8e"},
+  {key:"beta",  name:"β Beta",  lo:13,  hi:30, freqs:[16,20,25], color:"#f0b84a"},
+  {key:"gamma", name:"γ Gamma", lo:30,  hi:80, freqs:[36,45,58], color:"#f06a6a"}
+];
+var PRESETS = {
+  relaxed:   {label:"清醒放鬆（閉眼）", amps:{delta:5,theta:8,alpha:32,beta:10,gamma:3},
+              note:"閉眼放鬆時枕葉 alpha（約 10 Hz）最明顯；睜眼或專注時 alpha 會被抑制（alpha blocking）。"},
+  focused:   {label:"專注思考", amps:{delta:3,theta:6,alpha:8,beta:28,gamma:9},
+              note:"警覺與主動思考時 beta 上升、alpha 下降；gamma 也略增，但很容易被肌電偽影冒充。"},
+  drowsy:    {label:"昏昏欲睡 N1", amps:{delta:9,theta:24,alpha:11,beta:6,gamma:2},
+              note:"入睡初期 alpha 解體、theta 占優勢，出現慢速眼動。"},
+  lightSleep:{label:"淺睡 N2", amps:{delta:18,theta:26,alpha:7,beta:11,gamma:2},
+              note:"N2 以 theta 為背景，間歇出現睡眠紡錘波（12–14 Hz）與 K 複合波（本模型以振幅示意）。"},
+  deepSleep: {label:"深睡 N3", amps:{delta:48,theta:11,alpha:4,beta:3,gamma:1},
+              note:"N3 出現高振幅慢波 delta（>75 µV 的慢波占 20% 以上），最難被叫醒。"},
+  rem:       {label:"REM 做夢", amps:{delta:6,theta:17,alpha:8,beta:16,gamma:6},
+              note:"REM 腦波低振幅、混合頻率，類似清醒（故稱矛盾睡眠），但骨骼肌張力消失、眼球快速轉動。"}
+};
+function mulberry32(seed){
+  var a = seed >>> 0;
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+/* opts: {amps:{delta..gamma}, seed, blink, emg, mainsHz (0=off)} -> Float64Array(N), µV-ish */
+function generateSignal(opts){
+  opts = opts || {};
+  var amps = opts.amps || PRESETS.relaxed.amps;
+  var rng = mulberry32(opts.seed === undefined ? 42 : opts.seed);
+  var sig = new Float64Array(N);
+  var weights = [0.62, 0.30, 0.18];
+  BANDS.forEach(function(band){
+    var A = amps[band.key] || 0;
+    if (!A) return;
+    band.freqs.forEach(function(f, i){
+      var phase = rng() * Math.PI * 2;
+      var wobble = 0.15 + rng() * 0.2; // slow amplitude modulation
+      var wobFreq = 0.1 + rng() * 0.25;
+      for (var n=0;n<N;n++){
+        var t = n / FS;
+        var env = 1 - wobble + wobble * Math.sin(2*Math.PI*wobFreq*t + phase);
+        sig[n] += A * weights[i] * env * Math.sin(2*Math.PI*f*t + phase);
+      }
+    });
+  });
+  // broadband background noise (small random sinusoids, 1/f-ish amplitudes)
+  for (var k=0;k<24;k++){
+    var f = 0.6 + rng() * 45, ph = rng() * Math.PI * 2;
+    var a = 1.6 / Math.sqrt(f);
+    for (var n2=0;n2<N;n2++) sig[n2] += a * Math.sin(2*Math.PI*f*(n2/FS) + ph);
+  }
+  if (opts.blink){
+    for (var start=0.7; start<8; start+=3.1){
+      for (var n3=0;n3<N;n3++){
+        var dt = n3/FS - start;
+        // biphasic blink deflection ~0.35 s wide, 220 µV peak
+        sig[n3] += 220 * Math.exp(-Math.pow(dt/0.09,2)) - 90 * Math.exp(-Math.pow((dt-0.22)/0.11,2));
+      }
+    }
+  }
+  if (opts.emg){
+    var prev = 0;
+    for (var n4=0;n4<N;n4++){
+      var t4 = n4/FS;
+      var burst = (t4>1.5 && t4<2.6) || (t4>5.2 && t4<6.8) ? 1 : 0.12;
+      var white = rng()*2 - 1;
+      var hp = white - prev; prev = white; // crude high-pass -> high-freq emphasis
+      sig[n4] += burst * 26 * hp;
+    }
+  }
+  if (opts.mainsHz){
+    for (var n5=0;n5<N;n5++)
+      sig[n5] += 9 * Math.sin(2*Math.PI*opts.mainsHz*(n5/FS));
+  }
+  return sig;
+}
+/* iterative radix-2 FFT, in place on re/im arrays (length power of 2) */
+function fft(re, im){
+  var n = re.length, j = 0, i, bit, len, ang, wr, wi, tr, ti;
+  for (i=1;i<n;i++){
+    bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j){
+      tr=re[i]; re[i]=re[j]; re[j]=tr;
+      ti=im[i]; im[i]=im[j]; im[j]=ti;
+    }
+  }
+  for (len=2; len<=n; len<<=1){
+    ang = -2*Math.PI/len;
+    var cwr = Math.cos(ang), cwi = Math.sin(ang);
+    for (i=0;i<n;i+=len){
+      wr=1; wi=0;
+      for (j=0;j<len/2;j++){
+        var u=i+j, v=i+j+len/2;
+        tr = re[v]*wr - im[v]*wi;
+        ti = re[v]*wi + im[v]*wr;
+        re[v]=re[u]-tr; im[v]=im[u]-ti;
+        re[u]+=tr; im[u]+=ti;
+        var nwr = wr*cwr - wi*cwi;
+        wi = wr*cwi + wi*cwr; wr = nwr;
+      }
+    }
+  }
+  return {re:re, im:im};
+}
+function powerSpectrum(signal){
+  var n = signal.length;
+  var re = new Float64Array(n), im = new Float64Array(n);
+  for (var i=0;i<n;i++){
+    var hann = 0.5 * (1 - Math.cos(2*Math.PI*i/(n-1)));
+    re[i] = signal[i] * hann;
+  }
+  fft(re, im);
+  var half = n/2, ps = new Float64Array(half);
+  for (var k=0;k<half;k++) ps[k] = re[k]*re[k] + im[k]*im[k];
+  return ps; // bin k = k*FS/n Hz
+}
+/* -> {delta:{power,relative},..., total, dominant} relative in % of 0.5-80 Hz */
+function bandPowers(signal, fs){
+  fs = fs || FS;
+  var ps = powerSpectrum(signal);
+  var binHz = fs / signal.length;
+  var out = {}, total = 0;
+  BANDS.forEach(function(band){
+    var p = 0;
+    for (var k=0;k<ps.length;k++){
+      var f = k * binHz;
+      if (f >= band.lo && f < band.hi) p += ps[k];
+    }
+    out[band.key] = {power:p, relative:0};
+    total += p;
+  });
+  var dom = BANDS[0].key;
+  BANDS.forEach(function(band){
+    out[band.key].relative = total > 0 ? out[band.key].power/total*100 : 0;
+    if (out[band.key].power > out[dom].power) dom = band.key;
+  });
+  out.total = total; out.dominant = dom;
+  return out;
+}
+function rms(signal){
+  var s=0; for (var i=0;i<signal.length;i++) s += signal[i]*signal[i];
+  return Math.sqrt(s/signal.length);
+}
+/* STFT magnitudes: returns {frames:[Float64Array bins], binHz, hopSec} */
+function spectrogram(signal){
+  var win=256, hop=128, frames=[];
+  for (var start=0; start+win<=signal.length; start+=hop){
+    var seg = signal.slice(start, start+win);
+    frames.push(powerSpectrum(seg));
+  }
+  return {frames:frames, binHz:FS/win, hopSec:hop/FS, winSec:win/FS};
+}
+
+/* ---------- state + UI ---------- */
+var state = {preset:"relaxed", amps:Object.assign({}, PRESETS.relaxed.amps),
+             seed:42, blink:false, emg:false, mains:false, mainsHz:50,
+             playing:false, offset:0, signal:null, powers:null};
+function $(id){ return document.getElementById(id); }
+
+function buildSliders(){
+  var html = "";
+  BANDS.forEach(function(band){
+    html += '<label class="ctl" for="amp-'+band.key+'">'
+      + '<span style="color:'+band.color+'">●</span> '+band.name+'（'+band.lo+'–'+band.hi+' Hz）'
+      + ' <span class="val"><span id="ampV-'+band.key+'">'+state.amps[band.key]+'</span> µV</span></label>'
+      + '<input type="range" id="amp-'+band.key+'" min="0" max="60" step="1" value="'+state.amps[band.key]+'">';
+  });
+  $("bandSliders").innerHTML = html;
+  BANDS.forEach(function(band){
+    $("amp-"+band.key).addEventListener("input", function(e){
+      state.amps[band.key] = parseFloat(e.target.value);
+      state.preset = null; syncPresetButtons(); update();
+    });
+  });
+}
+function syncPresetButtons(){
+  var btns = document.querySelectorAll(".presetBtn");
+  for (var i=0;i<btns.length;i++)
+    btns[i].setAttribute("aria-pressed",
+      String(btns[i].getAttribute("data-preset") === state.preset));
+  if (state.preset) $("presetNote").textContent = PRESETS[state.preset].note;
+}
+function applyPreset(id){
+  var p = PRESETS[id]; if (!p) return null;
+  state.preset = id;
+  state.amps = Object.assign({}, p.amps);
+  BANDS.forEach(function(band){
+    var s = $("amp-"+band.key); if (s) s.value = state.amps[band.key];
+  });
+  syncPresetButtons();
+  return update();
+}
+function update(){
+  state.signal = generateSignal({amps:state.amps, seed:state.seed,
+    blink:state.blink, emg:state.emg, mainsHz:state.mains ? state.mainsHz : 0});
+  state.powers = bandPowers(state.signal);
+  BANDS.forEach(function(band){
+    var v = $("ampV-"+band.key); if (v) v.textContent = state.amps[band.key];
+  });
+  renderPowerBars();
+  drawWave();
+  drawSpectrogram();
+  return state.powers;
+}
+function renderPowerBars(){
+  var p = state.powers, html = "";
+  BANDS.forEach(function(band){
+    var rel = p[band.key].relative;
+    html += '<div class="bar-row"><span>'+band.name+'</span>'
+      + '<div class="bar-track"><div class="bar-fill" style="width:'+rel.toFixed(1)+'%;background:'+band.color+'"></div></div>'
+      + '<span>'+rel.toFixed(1)+' %</span></div>';
+  });
+  $("powerBars").innerHTML = html;
+  var dom = BANDS.filter(function(b){return b.key===p.dominant;})[0];
+  $("dominantOut").textContent = dom.name + "（" + p[p.dominant].relative.toFixed(1) + " %）";
+  $("rmsOut").textContent = "訊號 RMS ≈ " + rms(state.signal).toFixed(1) + " µV（示意）";
+}
+function ctx2d(id){ var c=$(id); return c && c.getContext ? c.getContext("2d") : null; }
+function drawWave(){
+  var cv=$("waveCanvas"), g=ctx2d("waveCanvas"); if(!g || !state.signal) return;
+  var W=cv.width,H=cv.height; g.clearRect(0,0,W,H);
+  g.strokeStyle="#2c3650"; g.lineWidth=1;
+  for (var s=0;s<=8;s++){ var x=s/8*W; g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke(); }
+  g.fillStyle="#9aa7bd"; g.font="13px sans-serif";
+  for (var s2=0;s2<8;s2++) g.fillText(s2+"s", s2/8*W+4, H-8);
+  var peak=10, i;
+  for (i=0;i<N;i++) peak=Math.max(peak, Math.abs(state.signal[i]));
+  g.strokeStyle="#5cc8ff"; g.lineWidth=1.6; g.beginPath();
+  for (i=0;i<N;i++){
+    var idx=(i+state.offset)%N;
+    var px=i/(N-1)*W, py=H/2 - state.signal[idx]/peak*(H/2-14);
+    i===0?g.moveTo(px,py):g.lineTo(px,py);
+  }
+  g.stroke();
+  g.fillStyle="#9aa7bd";
+  g.fillText("±"+peak.toFixed(0)+" µV（自動縮放）", 8, 18);
+}
+function drawSpectrogram(){
+  var cv=$("specCanvas"), g=ctx2d("specCanvas"); if(!g || !state.signal) return;
+  var W=cv.width,H=cv.height,L=44,B=26,T=8;
+  g.clearRect(0,0,W,H);
+  var spec=spectrogram(state.signal);
+  var maxF=60, maxBin=Math.floor(maxF/spec.binHz);
+  var maxLog=-Infinity, f, k;
+  for (f=0;f<spec.frames.length;f++)
+    for (k=1;k<=maxBin;k++)
+      maxLog=Math.max(maxLog, Math.log10(spec.frames[f][k]+1));
+  var cw=(W-L)/spec.frames.length, ch=(H-T-B)/maxBin;
+  for (f=0;f<spec.frames.length;f++){
+    for (k=1;k<=maxBin;k++){
+      var v=Math.log10(spec.frames[f][k]+1)/maxLog; // 0..1
+      var hue=260-260*v;
+      g.fillStyle="hsl("+hue+",85%,"+(8+v*52)+"%)";
+      g.fillRect(L+f*cw, H-B-k*ch, cw+1, ch+1);
+    }
+  }
+  g.fillStyle="#9aa7bd"; g.font="13px sans-serif";
+  [0,10,20,30,40,50,60].forEach(function(fr){
+    var y=H-B-(fr/spec.binHz)*ch;
+    g.fillText(fr+"", 8, y+4);
+  });
+  g.fillText("Hz", 8, T+6);
+  for (var s=0;s<=8;s++) g.fillText(s+"s", L+s/8*(W-L)-6, H-6);
+}
+var rafId=null, lastTs=0;
+function playStep(ts){
+  if (!state.playing) return;
+  if (lastTs) state.offset = (state.offset + Math.round((ts-lastTs)/1000*FS)) % N;
+  lastTs = ts; drawWave();
+  rafId = requestAnimationFrame(playStep);
+}
+function setPlaying(on){
+  state.playing = on; lastTs = 0;
+  $("playBtn").textContent = on ? "⏸ 暫停" : "▶ 播放捲動";
+  $("playBtn").setAttribute("aria-pressed", String(on));
+  if (on && typeof requestAnimationFrame === "function") rafId=requestAnimationFrame(playStep);
+  if (!on && rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+}
+function bind(){
+  var btns=document.querySelectorAll(".presetBtn");
+  for (var i=0;i<btns.length;i++)(function(b){
+    b.addEventListener("click",function(){applyPreset(b.getAttribute("data-preset"));});
+  })(btns[i]);
+  $("artBlink").addEventListener("change",function(e){state.blink=e.target.checked;update();});
+  $("artEmg").addEventListener("change",function(e){state.emg=e.target.checked;update();});
+  $("artMains").addEventListener("change",function(e){state.mains=e.target.checked;update();});
+  $("mains50").addEventListener("click",function(){state.mainsHz=50;syncMains();update();});
+  $("mains60").addEventListener("click",function(){state.mainsHz=60;syncMains();update();});
+  $("seedBtn").addEventListener("click",function(){
+    state.seed=(state.seed*1103515245+12345)%2147483648; update(); });
+  $("playBtn").addEventListener("click",function(){setPlaying(!state.playing);});
+}
+function syncMains(){
+  $("mains50").setAttribute("aria-pressed", String(state.mainsHz===50));
+  $("mains60").setAttribute("aria-pressed", String(state.mainsHz===60));
+}
+buildSliders(); bind(); syncPresetButtons(); update();
+
+window.__app = {
+  FS:FS, N:N, BANDS:BANDS, PRESETS:PRESETS, state:state,
+  generateSignal:generateSignal, fft:fft, powerSpectrum:powerSpectrum,
+  bandPowers:bandPowers, spectrogram:spectrogram, rms:rms,
+  applyPreset:applyPreset, update:update, setPlaying:setPlaying
+};
+</script>
+</body>
+</html>
